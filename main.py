@@ -12,6 +12,29 @@ FIXES applied:
      missing so engineers catch it immediately instead of seeing 500 errors
      during interviews.
 """
+# Passlib 1.7.4 compatibility fixes with bcrypt >= 4.1.0 / 5.0.0
+import bcrypt
+if not hasattr(bcrypt, "__about__"):
+    class _BcryptAbout:
+        __version__ = getattr(bcrypt, "__version__", "4.0.1")
+    bcrypt.__about__ = _BcryptAbout()
+
+if not getattr(bcrypt, "_passlib_patched", False):
+    _orig_hashpw = bcrypt.hashpw
+    def _safe_hashpw(password, salt):
+        if isinstance(password, (bytes, bytearray)) and len(password) > 72:
+            password = password[:72]
+        return _orig_hashpw(password, salt)
+    bcrypt.hashpw = _safe_hashpw
+
+    _orig_checkpw = bcrypt.checkpw
+    def _safe_checkpw(password, hashed_password):
+        if isinstance(password, (bytes, bytearray)) and len(password) > 72:
+            password = password[:72]
+        return _orig_checkpw(password, hashed_password)
+    bcrypt.checkpw = _safe_checkpw
+    bcrypt._passlib_patched = True
+
 from core.config import config
 import logging
 import threading

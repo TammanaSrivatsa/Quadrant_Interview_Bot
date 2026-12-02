@@ -38,6 +38,13 @@ class ScheduleInterviewBody(BaseModel):
     interview_time: str | None = None
 
 
+class HrScheduleInterviewBody(BaseModel):
+    interview_date: str
+    interview_time: str | None = None
+    notes: str | None = None
+    job_id: int | None = None
+
+
 class InterviewScoreBody(BaseModel):
     result_id: int
     technical_score: float = Field(..., ge=0, le=100)

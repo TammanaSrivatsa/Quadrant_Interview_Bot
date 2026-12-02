@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bell, BriefcaseBusiness, Calendar, CheckCheck, Sparkles, X, XCircle } from "lucide-react";
 import { cn } from "../utils/utils";
 import { candidateApi } from "../services/api";
+import { useAuth } from "../context/useAuth";
 
 const TYPE_CONFIG = {
   jobs: {
@@ -38,6 +39,7 @@ function formatRelativeTime(timestamp) {
 }
 
 export default function NotificationBell() {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -47,6 +49,8 @@ export default function NotificationBell() {
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   useEffect(() => {
+    if (user?.role !== "candidate") return;
+
     async function loadNotifications() {
       setLoading(true);
       setError("");
@@ -63,7 +67,11 @@ export default function NotificationBell() {
     loadNotifications();
     const intervalId = window.setInterval(loadNotifications, 15000);
     return () => window.clearInterval(intervalId);
-  }, []);
+  }, [user?.role]);
+
+  if (user?.role !== "candidate") {
+    return null;
+  }
 
   useEffect(() => {
     function handleClickOutside(event) {

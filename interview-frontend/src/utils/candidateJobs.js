@@ -65,5 +65,9 @@ export function normalizeCandidateApplication(item) {
     message: item?.message || "",
     updatedAt: item?.updatedAt || item?.lastUpdated || item?.appliedDate || item?.applied_at || null,
     timeline: item?.timeline || [],
+    interviewDate: item?.interviewDate || item?.interview_date || null,
+    interviewTime: item?.interviewTime || item?.interview_time || null,
+    interviewDatetime: item?.interviewDatetime || item?.interview_datetime || null,
+    interviewLink: item?.interviewLink || item?.interview_link || (item?.resultId ? `/interview/${item.resultId}` : null),
   };
 }

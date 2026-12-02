@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from collections import defaultdict, deque
@@ -265,17 +266,26 @@ def signup(payload: SignupBody, db: Session = Depends(get_db)) -> dict[str, obje
     if role not in {"candidate", "hr"}:
         raise HTTPException(status_code=400, detail="Role must be candidate or hr")
 
-    existing = db.query(Candidate).filter(Candidate.email == payload.email).first()
+    raw_email = (payload.email or "").strip()
+    clean_email = raw_email.lower()
+    if not clean_email:
+        raise HTTPException(status_code=400, detail="Email is required")
+
+    existing = db.query(Candidate).filter(
+        (func.lower(Candidate.email) == clean_email) | (Candidate.email == raw_email)
+    ).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
-    existing_hr = db.query(HR).filter(HR.email == payload.email).first()
+    existing_hr = db.query(HR).filter(
+        (func.lower(HR.email) == clean_email) | (HR.email == raw_email)
+    ).first()
     if existing_hr:
         raise HTTPException(status_code=400, detail="Email already registered")
 
     if role == "candidate":
         user = Candidate(
             name=payload.name,
-            email=payload.email,
+            email=clean_email,
             password=hash_password(payload.password),
             gender=payload.gender,
         )
@@ -283,7 +293,7 @@ def signup(payload: SignupBody, db: Session = Depends(get_db)) -> dict[str, obje
     else:
         user = HR(
             company_name=payload.name,
-            email=payload.email,
+            email=clean_email,
             password=hash_password(payload.password),
         )
 
@@ -305,55 +315,68 @@ def login(
 ) -> dict[str, object]:
     import uuid
     requested_role = (payload.role or "").strip().lower()
-    if requested_role and requested_role not in {"candidate", "hr"}:
-        raise HTTPException(status_code=400, detail="role must be candidate or hr")
 
-    logger.info(f"Login attempt for: {payload.email}")
+    raw_email = (payload.email or "").strip()
+    clean_email = raw_email.lower()
     client_ip = _get_client_ip(request)
     _check_rate_limit(client_ip)
-    _check_account_lockout(payload.email)
+    _check_account_lockout(clean_email)
 
-    candidate = db.query(Candidate).filter(Candidate.email == payload.email).first()
-    logger.info(f"[DEBUG] Candidate lookup for '{payload.email}': found={candidate is not None}")
+    candidate = db.query(Candidate).filter(
+        (func.lower(Candidate.email) == clean_email) | (Candidate.email == raw_email)
+    ).first()
+    hr_user = db.query(HR).filter(
+        (func.lower(HR.email) == clean_email) | (HR.email == raw_email)
+    ).first()
+
+    logger.warning(
+        f"[AUTH ATTEMPT] email='{clean_email}' (selected_tab='{requested_role}'). "
+        f"DB records found: Candidate={candidate is not None}, HR={hr_user is not None}"
+    )
+
+    # 1. Check Candidate if present
     if candidate:
-        logger.info(f"[DEBUG] Stored password hash (first 20 chars): '{candidate.password[:20] if candidate.password else 'None'}'")
-        pw_check = verify_password(payload.password, candidate.password)
-        logger.info(f"[DEBUG] Password verification result: {pw_check}")
-    if candidate and verify_password(payload.password, candidate.password):
-        if requested_role and requested_role != "candidate":
-            raise HTTPException(status_code=403, detail="This email belongs to a candidate account. Switch to Candidate login.")
-        if password_needs_upgrade(candidate.password):
-            candidate.password = hash_password(payload.password)
-            db.commit()
-        # Regenerate session ID to prevent session fixation
-        request.session.clear()
-        request.session["user_id"] = candidate.id
-        request.session["role"] = "candidate"
-        request.session["session_id"] = str(uuid.uuid4())
-        _clear_failed_attempts(payload.email)
-        logger.info(f"Candidate login success: {payload.email}")
-        return {"ok": True, "role": "candidate", "user_id": candidate.id}
+        pw_ok = verify_password(payload.password, candidate.password)
+        logger.warning(f"[AUTH ATTEMPT] Candidate password match for '{clean_email}': {pw_ok}")
+        if pw_ok:
+            if password_needs_upgrade(candidate.password):
+                candidate.password = hash_password(payload.password)
+                db.commit()
+            request.session.clear()
+            request.session["user_id"] = candidate.id
+            request.session["role"] = "candidate"
+            request.session["session_id"] = str(uuid.uuid4())
+            _clear_failed_attempts(clean_email)
+            logger.warning(f"Candidate login success: {clean_email}")
+            return {"ok": True, "role": "candidate", "user_id": candidate.id}
 
-    hr_user = db.query(HR).filter(HR.email == payload.email).first()
-    if hr_user and verify_password(payload.password, hr_user.password):
-        if requested_role and requested_role != "hr":
-            raise HTTPException(status_code=403, detail="This email belongs to an HR account. Switch to HR login.")
-        if password_needs_upgrade(hr_user.password):
-            hr_user.password = hash_password(payload.password)
-            db.commit()
-        # Regenerate session ID to prevent session fixation
-        request.session.clear()
-        request.session["user_id"] = hr_user.id
-        request.session["role"] = "hr"
-        request.session["session_id"] = str(uuid.uuid4())
-        _clear_failed_attempts(payload.email)
-        logger.info(f"HR login success: {payload.email}")
-        return {"ok": True, "role": "hr", "user_id": hr_user.id}
+    # 2. Check HR if present
+    if hr_user:
+        pw_ok = verify_password(payload.password, hr_user.password)
+        logger.warning(f"[AUTH ATTEMPT] HR password match for '{clean_email}': {pw_ok}")
+        if pw_ok:
+            if password_needs_upgrade(hr_user.password):
+                hr_user.password = hash_password(payload.password)
+                db.commit()
+            request.session.clear()
+            request.session["user_id"] = hr_user.id
+            request.session["role"] = "hr"
+            request.session["session_id"] = str(uuid.uuid4())
+            _clear_failed_attempts(clean_email)
+            logger.warning(f"HR login success: {clean_email}")
+            return {"ok": True, "role": "hr", "user_id": hr_user.id}
 
     # Record failed attempt
-    _record_failed_attempt(payload.email)
-    logger.warning(f"Login failed for: {payload.email} from {client_ip}")
-    raise HTTPException(status_code=401, detail="Invalid credentials")
+    _record_failed_attempt(clean_email)
+    if not candidate and not hr_user:
+        logger.warning(
+            f"[AUTH FAILED] No account found with email '{clean_email}' in candidates or hr table. "
+            f"Please register/signup first or check for email spelling typos."
+        )
+    else:
+        logger.warning(f"[AUTH FAILED] Incorrect password for '{clean_email}' from {client_ip}")
+
+    raise HTTPException(status_code=401, detail="Invalid credentials. If you haven't registered yet, please Sign Up first.")
 
 
 @router.post("/auth/logout")

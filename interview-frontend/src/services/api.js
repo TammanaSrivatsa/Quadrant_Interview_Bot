@@ -360,6 +360,8 @@ export const hrApi = {
   compareCandidates: (resultIds) => request({ method: "post", url: "/hr/candidates/compare", data: { result_ids: resultIds } }),
   assignCandidateToJd: (candidateUid, jdId) => request({ method: "post", url: `/hr/candidates/${candidateUid}/assign-jd`, data: { jd_id: jdId } }),
   updateCandidateNotes: (resultId, notes) => request({ method: "post", url: `/hr/results/${resultId}/notes`, data: { notes } }),
+  scheduleInterview: (resultId, payload) => request({ method: "post", url: `/hr/results/${resultId}/schedule-interview`, data: payload }),
+  scheduleCandidateInterview: (candidateUid, payload) => request({ method: "post", url: `/hr/candidates/${candidateUid}/schedule-interview`, data: payload }),
 
   // Interviews
   interviews: () => request({ method: "get", url: "/hr/interviews" }),

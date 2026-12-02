@@ -1,11 +1,141 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Download, Mail, Calendar, Sparkles, Save, Briefcase, ExternalLink } from "lucide-react";
+import { ArrowLeft, Download, Mail, Calendar, Sparkles, Save, Briefcase, ExternalLink, X, Clock, CheckCircle2 } from "lucide-react";
 import StatusBadge from "../components/StatusBadge";
 import ScoreBadge from "../components/ScoreBadge";
 import { hrApi } from "../services/api";
 import { ATS_STAGE_OPTIONS } from "../utils/stages";
 import { formatInterviewDateTimeLocal } from "../utils/formatters";
+
+function HRScheduleModal({ isOpen, candidateName, candidateEmail, roleTitle, initialDate = "", initialTime = "", loading = false, onClose, onSchedule }) {
+  const [date, setDate] = useState(initialDate || "");
+  const [time, setTime] = useState(initialTime || "10:00");
+  const [notes, setNotes] = useState("");
+
+  useEffect(() => {
+    if (isOpen) {
+      if (initialDate) setDate(initialDate);
+      if (initialTime) setTime(initialTime);
+    }
+  }, [isOpen, initialDate, initialTime]);
+
+  if (!isOpen) return null;
+
+  const minDate = new Date().toISOString().split("T")[0];
+  const canSubmit = !loading && date && time;
+
+  const quickSlots = [
+    { label: "10:00 AM", value: "10:00" },
+    { label: "11:30 AM", value: "11:30" },
+    { label: "02:00 PM", value: "14:00" },
+    { label: "03:30 PM", value: "15:30" },
+    { label: "05:00 PM", value: "17:00" },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" role="dialog" aria-modal="true">
+      <div className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200">
+        <div className="border-b border-slate-200 px-6 py-5 dark:border-slate-800 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-purple-100 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300">
+              <Calendar size={22} />
+            </div>
+            <div>
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">Allocate Interview</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{candidateName} • {roleTitle}</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="rounded-xl p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+            <X size={20} />
+          </button>
+        </div>
+
+        <form onSubmit={(e) => { e.preventDefault(); if (canSubmit) onSchedule({ date, time, notes }); }} className="p-6 space-y-5">
+          <div className="rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/40 p-4 text-xs text-blue-900 dark:text-blue-200">
+            <p className="font-semibold flex items-center gap-1.5"><Mail size={14} /> Confirmation Email Will Be Sent</p>
+            <p className="mt-1 text-blue-700 dark:text-blue-300">An invitation with the scheduled date, time, join link, and Google Calendar event will be sent to <strong>{candidateEmail}</strong>.</p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Interview Date
+              <input
+                type="date"
+                min={minDate}
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-purple-950"
+              />
+            </label>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Interview Time
+              <input
+                type="time"
+                required
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-purple-950"
+              />
+            </label>
+          </div>
+
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">Quick Time Slots</p>
+            <div className="flex flex-wrap gap-2">
+              {quickSlots.map((slot) => (
+                <button
+                  key={slot.value}
+                  type="button"
+                  onClick={() => setTime(slot.value)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all ${
+                    time === slot.value
+                      ? "border-purple-500 bg-purple-50 text-purple-700 dark:border-purple-600 dark:bg-purple-950/50 dark:text-purple-300"
+                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                  }`}
+                >
+                  {slot.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Optional Instructions / Notes
+              <textarea
+                rows={3}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="e.g. Please be ready 5 minutes early with video & audio test completed."
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-900 outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-purple-950"
+              />
+            </label>
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={loading}
+              className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              className="px-6 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-sm font-bold shadow-md shadow-purple-600/20 transition-all disabled:opacity-50 flex items-center gap-2"
+            >
+              <Calendar size={16} />
+              <span>{loading ? "Scheduling & Sending Email..." : "Confirm & Send Email"}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
 
 function downloadHref(path) {
   if (!path) return "";
@@ -40,6 +170,9 @@ export default function HRCandidateDetailPage() {
   const [error, setError] = useState("");
   const [notes, setNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
+  const [successToast, setSuccessToast] = useState("");
 
   const loadCandidate = useCallback(async () => {
     setLoading(true);
@@ -114,6 +247,28 @@ export default function HRCandidateDetailPage() {
     }
   }
 
+  async function handleScheduleSubmit({ date, time, notes }) {
+    if (!latestApplication?.result_id) return;
+    setScheduling(true);
+    setError("");
+    setSuccessToast("");
+    try {
+      const response = await hrApi.scheduleInterview(latestApplication.result_id, {
+        interview_date: date,
+        interview_time: time,
+        notes: notes || undefined,
+      });
+      setShowScheduleModal(false);
+      setSuccessToast(response.message || "Interview scheduled and confirmation email sent!");
+      setTimeout(() => setSuccessToast(""), 6000);
+      await loadCandidate();
+    } catch (scheduleError) {
+      setError(scheduleError.message || "Failed to schedule interview.");
+    } finally {
+      setScheduling(false);
+    }
+  }
+
   const allApplications = data?.applications || [];
   const hasMultipleApplications = allApplications.length > 1;
 
@@ -128,10 +283,27 @@ export default function HRCandidateDetailPage() {
         <div className="flex flex-wrap gap-2">
           <Link to="/hr/compare" className="px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-all">Compare Candidates</Link>
           {candidate?.resume_path ? <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); console.log("Resume path:", candidate?.resume_path); console.log("URL:", downloadHref(candidate.resume_path)); window.open(downloadHref(candidate.resume_path), "_blank"); }} type="button" className="px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-all flex items-center space-x-2"><Download size={20} /><span>Open Resume</span></button> : null}
+          {latestApplication?.result_id ? (
+            <button
+              type="button"
+              onClick={() => setShowScheduleModal(true)}
+              className="px-5 py-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold transition-all flex items-center space-x-2 shadow-sm"
+            >
+              <Calendar size={20} />
+              <span>{latestApplication?.interview_date ? "Reschedule Interview" : "Schedule Interview"}</span>
+            </button>
+          ) : null}
         </div>
       </div>
 
       {error ? <p className="alert error">{error}</p> : null}
+
+      {successToast ? (
+        <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+          <CheckCircle2 size={20} className="text-emerald-600 flex-shrink-0" />
+          <p className="font-bold text-sm">{successToast}</p>
+        </div>
+      ) : null}
 
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="h-32 bg-gradient-to-r from-blue-600 to-indigo-700" />
@@ -169,6 +341,57 @@ export default function HRCandidateDetailPage() {
           </div>
         </div>
       </div>
+
+      {latestApplication?.interview_date && (
+        <div className="rounded-2xl border border-purple-200 bg-purple-50/80 dark:border-purple-900/50 dark:bg-purple-950/30 p-5 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300">
+                <Calendar size={24} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    Interview Scheduled
+                  </h3>
+                  <span className="rounded-full bg-purple-100 dark:bg-purple-900/60 px-2.5 py-0.5 text-xs font-bold text-purple-700 dark:text-purple-300">
+                    Active Invite
+                  </span>
+                </div>
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-300 mt-0.5">
+                  Allocated: <span className="text-purple-700 dark:text-purple-400 font-bold">{latestApplication.interview_date}</span>
+                  {latestApplication.interview_time ? ` at ${latestApplication.interview_time}` : ""}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Candidate notified via email ({candidate?.email}) with Google Calendar invite and interview link.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {latestApplication?.interview_link && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(latestApplication.interview_link);
+                    setSuccessToast("Interview link copied to clipboard!");
+                    setTimeout(() => setSuccessToast(""), 4000);
+                  }}
+                  className="px-4 py-2 text-xs font-bold rounded-xl border border-purple-200 bg-white hover:bg-purple-50 text-purple-700 dark:border-purple-800 dark:bg-slate-900 dark:text-purple-300 transition-colors"
+                >
+                  Copy Join Link
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowScheduleModal(true)}
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-purple-600 hover:bg-purple-700 text-white transition-colors"
+              >
+                Change Date / Time
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
         {summaryItems.map((item) => <div key={item.label} className="card"><p className="text-sm font-medium text-slate-500 dark:text-slate-400">{item.label}</p><h3 className="text-xl font-bold text-slate-900 dark:text-white mt-1">{item.value}</h3></div>)}
@@ -288,6 +511,18 @@ export default function HRCandidateDetailPage() {
           </div>
         </div>
       </div>
+
+      <HRScheduleModal
+        isOpen={showScheduleModal}
+        candidateName={candidate?.name || "Candidate"}
+        candidateEmail={candidate?.email || ""}
+        roleTitle={latestApplication?.job?.title || candidate?.role || "Interview"}
+        initialDate={latestApplication?.interview_date || ""}
+        initialTime={latestApplication?.interview_time || "10:00"}
+        loading={scheduling}
+        onClose={() => setShowScheduleModal(false)}
+        onSchedule={handleScheduleSubmit}
+      />
     </div>
   );
 }

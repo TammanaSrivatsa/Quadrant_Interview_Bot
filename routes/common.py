@@ -227,48 +227,34 @@ def interview_access_state(result: Result | None) -> dict[str, object]:
     }
 
 
-def generate_candidate_uid(db: Session) -> str:
+def generate_candidate_uid(db: Session, offset: int = 0) -> str:
     """
     Generate sequential candidate UID: MMyyNNNN
-    Example: 4260001 = Month(4) + Year(26) + 0001st candidate
-    
-    Format: MMyyNNNN where:
-    - MM = month (1-12)
-    - yy = 2-digit year  
-    - NNNN = sequential number
-    
-    Returns sequential UID that increments each time.
+    Example: 11260001 = Month(11) + Year(26) + 0001st candidate
     """
-    from sqlalchemy import text
-    
     now = datetime.utcnow()
     month = now.month
     year_2digit = now.strftime("%y")
-    prefix = f"{month}{year_2digit}"  # e.g., "426" for April 2026
-    
-    # Direct SQL to find max
-    # For SQLite: extract numeric part after prefix
-    sql = text("""
-        SELECT candidate_uid FROM candidates 
-        WHERE candidate_uid LIKE :prefix || '%'
-        AND LENGTH(candidate_uid) = 7
-        ORDER BY CAST(SUBSTR(candidate_uid, 4) AS INTEGER) DESC 
-        LIMIT 1
-    """)
-    result = db.execute(sql, {"prefix": prefix}).fetchone()
-    
+    prefix = f"{month}{year_2digit}"
+
+    uids = [
+        row[0] for row in db.query(Candidate.candidate_uid)
+        .filter(Candidate.candidate_uid.like(f"{prefix}%"))
+        .all()
+        if row[0]
+    ]
+
     max_num = 0
-    if result and result[0]:
-        uid = result[0]
-        try:
-            max_num = int(uid[len(prefix):])
-        except (ValueError, IndexError):
-            max_num = 0
-    
-    next_num = max_num + 1
-    candidate_uid = f"{prefix}{next_num:04d}"
-    
-    return candidate_uid
+    prefix_len = len(prefix)
+    for uid in uids:
+        suffix = uid[prefix_len:]
+        if suffix.isdigit():
+            val = int(suffix)
+            if val > max_num:
+                max_num = val
+
+    next_num = max_num + 1 + offset
+    return f"{prefix}{next_num:04d}"
 
 
 def ensure_candidate_profile(candidate: Candidate, db: Session) -> bool:
@@ -281,8 +267,8 @@ def ensure_candidate_profile(candidate: Candidate, db: Session) -> bool:
     if candidate.candidate_uid:
         return changed
 
-    for _ in range(10):
-        candidate_uid = generate_candidate_uid(db)
+    for attempt in range(20):
+        candidate_uid = generate_candidate_uid(db, offset=attempt)
         query = db.query(Candidate).filter(Candidate.candidate_uid == candidate_uid)
         if candidate.id is not None:
             query = query.filter(Candidate.id != candidate.id)

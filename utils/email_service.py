@@ -2,6 +2,7 @@
 
 import os
 import smtplib
+from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from urllib.parse import quote_plus
@@ -76,8 +77,9 @@ def _build_google_calendar_link(interview_datetime, role_title, interview_link):
 
 def _send_generic_email(to_email, subject, body):
     """Internal helper to send a standardized email using Quadrant branding."""
-    email_address = config.EMAIL_ADDRESS
-    email_password = config.EMAIL_PASSWORD
+    load_dotenv(override=True)
+    email_address = os.getenv("EMAIL_ADDRESS") or config.EMAIL_ADDRESS
+    email_password = os.getenv("EMAIL_PASSWORD") or config.EMAIL_PASSWORD
     if not email_address or not email_password:
         raise ValueError("EMAIL_ADDRESS / EMAIL_PASSWORD is missing in environment.")
 
@@ -90,10 +92,13 @@ def _send_generic_email(to_email, subject, body):
     msg["To"] = to_email
 
     try:
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
-            server.starttls()
-            server.login(email_address, email_password)
-            server.send_message(msg)
+        server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=15)
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
+        server.login(email_address, email_password)
+        server.send_message(msg)
+        server.quit()
         return True
     except Exception as e:
         print(f"Failed to send email to {to_email}: {e}")

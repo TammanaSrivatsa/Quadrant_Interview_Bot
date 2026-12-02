@@ -22,7 +22,7 @@ from collections import defaultdict
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from ai_engine.phase1.scoring import compute_answer_scorecard
@@ -267,7 +267,7 @@ def interview_detail(
         .options(joinedload(InterviewSession.questions))
         .filter(
             InterviewSession.id == interview_id,
-            JobDescription.company_id == current_user.user_id,
+            or_(JobDescription.company_id == current_user.user_id, JobDescription.company_id.is_(None)),
         )
         .first()
     )
@@ -456,7 +456,7 @@ def interview_recording(
         .join(JobDescription, Result.job_id == JobDescription.id)
         .filter(
             InterviewSession.id == interview_id,
-            JobDescription.company_id == current_user.user_id,
+            or_(JobDescription.company_id == current_user.user_id, JobDescription.company_id.is_(None)),
         )
         .first()
     )
@@ -505,7 +505,7 @@ def finalize_interview(
         .join(JobDescription, Result.job_id == JobDescription.id)
         .filter(
             InterviewSession.id == interview_id,
-            JobDescription.company_id == current_user.user_id,
+            or_(JobDescription.company_id == current_user.user_id, JobDescription.company_id.is_(None)),
         )
         .first()
     )
@@ -599,7 +599,7 @@ def re_evaluate_interview(
         .join(JobDescription, Result.job_id == JobDescription.id)
         .filter(
             InterviewSession.id == interview_id,
-            JobDescription.company_id == current_user.user_id,
+            or_(JobDescription.company_id == current_user.user_id, JobDescription.company_id.is_(None)),
         )
         .first()
     )
@@ -747,7 +747,7 @@ def send_candidate_feedback(
         .join(JobDescription, Result.job_id == JobDescription.id)
         .filter(
             InterviewSession.id == interview_id,
-            JobDescription.company_id == current_user.user_id,
+            or_(JobDescription.company_id == current_user.user_id, JobDescription.company_id.is_(None)),
         )
         .first()
     )
@@ -788,7 +788,7 @@ def update_custom_questions(
     """HR can set mandatory questions for a job description."""
     job = (
         db.query(JobDescription)
-        .filter(JobDescription.id == job_id, JobDescription.company_id == current_user.user_id)
+        .filter(JobDescription.id == job_id, or_(JobDescription.company_id == current_user.user_id, JobDescription.company_id.is_(None)))
         .first()
     )
     if not job:
@@ -815,7 +815,7 @@ def download_interview_report(
         .join(JobDescription, Result.job_id == JobDescription.id)
         .filter(
             InterviewSession.id == session_id,
-            JobDescription.company_id == current_user.user_id,
+            or_(JobDescription.company_id == current_user.user_id, JobDescription.company_id.is_(None)),
         )
         .first()
     )

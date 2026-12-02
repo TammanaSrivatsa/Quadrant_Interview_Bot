@@ -118,10 +118,12 @@ def _application_payload(result: Result, jd_info: dict[str, object] | None = Non
         or "Unknown Company"
     )
     updated_at = result.stage_updated_at or applied_at
+    interview_link = result.interview_link or (interview_entry_url(result.id, result.interview_token) if result.interview_token else None)
     return {
         "id": result.application_id or f"APP-{result.id}",
         "applicationId": result.application_id or f"APP-{result.id}",
         "resultId": result.id,
+        "result_id": result.id,
         "jd_id": result.job_id,
         "jobId": result.job_id,
         "jd_title": title,
@@ -129,11 +131,20 @@ def _application_payload(result: Result, jd_info: dict[str, object] | None = Non
         "company": company,
         "jd_qualify_score": jd_info.get("qualify_score"),
         "status": _application_status(result),
+        "stage": result.stage,
         "message": result.hr_notes or None,
         "applied_at": applied_at.isoformat() if applied_at else None,
         "appliedDate": applied_at.date().isoformat() if applied_at else None,
         "updatedAt": updated_at.date().isoformat() if updated_at else None,
         "lastUpdated": updated_at.isoformat() if updated_at else None,
+        "interview_date": result.interview_date,
+        "interviewDate": result.interview_date,
+        "interview_time": result.interview_time,
+        "interviewTime": result.interview_time,
+        "interview_datetime": result.interview_datetime.isoformat() if result.interview_datetime else None,
+        "interviewDatetime": result.interview_datetime.isoformat() if result.interview_datetime else None,
+        "interview_link": interview_link,
+        "interviewLink": interview_link,
     }
 
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import Any
 
 
+import logging
+import secrets
 import shutil
 import uuid
 from datetime import datetime, timezone
@@ -24,16 +26,31 @@ from routes.common import (
     _latest_interview_session,
     ensure_candidate_profile,
     evaluate_resume_for_job,
+    interview_entry_url,
+    parse_interview_datetime_utc,
     safe_delete_upload,
     serialize_result,
     upsert_result,
 )
 from routes.dependencies import SessionUser, require_role
-from routes.schemas import HrJDCreateBody, HrJDUpdateBody, InterviewScoreBody, SkillWeightsBody, StageUpdateBody, CandidateCompareBody, CandidateAssignJDBody, HrCandidateNotesBody
+from routes.schemas import (
+    CandidateAssignJDBody,
+    CandidateCompareBody,
+    HrCandidateNotesBody,
+    HrJDCreateBody,
+    HrJDUpdateBody,
+    HrScheduleInterviewBody,
+    InterviewScoreBody,
+    SkillWeightsBody,
+    StageUpdateBody,
+)
 from services.hr_dashboard import build_hr_dashboard_analytics
 from services.pipeline import normalize_stage, record_stage_change, stage_payload
 from services.local_exports import create_local_backup_archive
 from services.resume_advice import build_resume_advice
+from utils.email_service import send_interview_confirmation_email
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 jd_router = APIRouter(prefix="/hr/jds", tags=["hr-jds"])
@@ -300,6 +317,7 @@ def hr_create_jd(
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     jd = JobDescription(
+        company_id=current_user.user_id,
         title=payload.title.strip(),
         jd_title=payload.title.strip(),
         jd_text=payload.jd_text.strip(),
@@ -804,6 +822,8 @@ def hr_candidate_detail(
                 "status": _status_payload(result, latest_session),
                 "stage": _status_payload(result, latest_session),
                 "interview_date": result.interview_date,
+                "interview_time": result.interview_time,
+                "interview_datetime": result.interview_datetime.isoformat() if result.interview_datetime else None,
                 "interview_link": result.interview_link,
                 "explanation": result.explanation or {},
                 "stage_history": [
@@ -969,6 +989,8 @@ def hr_candidates_batch_details(
                 "status": _status_payload(result, latest_session),
                 "stage": _status_payload(result, latest_session),
                 "interview_date": result.interview_date,
+                "interview_time": result.interview_time,
+                "interview_datetime": result.interview_datetime.isoformat() if result.interview_datetime else None,
                 "interview_link": result.interview_link,
                 "explanation": result.explanation or {},
             })
@@ -1075,6 +1097,145 @@ def hr_update_candidate_stage(
     db.commit()
     db.refresh(result)
     return {"ok": True, "result_id": result.id, "stage": stage_payload(result.stage)}
+
+
+@router.post("/hr/results/{result_id}/schedule-interview")
+def hr_schedule_interview(
+    result_id: int,
+    payload: HrScheduleInterviewBody,
+    current_user: SessionUser = Depends(require_role("hr")),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    result = db.query(Result).filter(Result.id == result_id).first()
+    if not result:
+        raise HTTPException(status_code=404, detail="Application result not found")
+
+    candidate = result.candidate or db.query(Candidate).filter(Candidate.id == result.candidate_id).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+
+    job = result.job or db.query(JobDescription).filter(JobDescription.id == result.job_id).first()
+    role_title = getattr(job, "title", None) or getattr(job, "jd_title", None) or "the position"
+
+    date_raw = (payload.interview_date or "").strip()
+    time_raw = (payload.interview_time or "").strip()
+    if not date_raw:
+        raise HTTPException(status_code=400, detail="Interview date is required")
+
+    try:
+        interview_dt_utc = parse_interview_datetime_utc(date_raw, time_raw or None)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid interview date/time: {exc}")
+
+    is_reschedule = bool(result.interview_date)
+
+    if "T" in date_raw and not time_raw:
+        split_date, split_time = date_raw.split("T", 1)
+        result.interview_date = split_date.strip()
+        result.interview_time = split_time.strip()[:5]
+    else:
+        result.interview_date = date_raw
+        if time_raw:
+            result.interview_time = time_raw[:5]
+
+    result.interview_datetime = interview_dt_utc
+    if not result.interview_token:
+        result.interview_token = secrets.token_urlsafe(24)
+    result.interview_link = interview_entry_url(result.id, result.interview_token)
+    result.shortlisted = True
+    result.stage = "interview_scheduled"
+
+    if payload.notes:
+        existing_notes = (result.hr_notes or "").strip()
+        result.hr_notes = f"{existing_notes}\n[Interview Scheduled]: {payload.notes.strip()}".strip() if existing_notes else payload.notes.strip()
+
+    if is_reschedule:
+        result.interview_rescheduled_count = (result.interview_rescheduled_count or 0) + 1
+
+    # Mark stale in-progress sessions abandoned
+    stale_sessions = (
+        db.query(InterviewSession)
+        .filter(
+            InterviewSession.result_id == result.id,
+            InterviewSession.status == "in_progress",
+        )
+        .all()
+    )
+    for session in stale_sessions:
+        session.status = "abandoned"
+
+    record_stage_change(
+        db,
+        result,
+        stage="interview_scheduled",
+        changed_by_role="hr",
+        changed_by_user_id=current_user.user_id,
+        note=f"HR allocated interview on {result.interview_date} at {result.interview_time or 'TBD'}",
+    )
+
+    db.commit()
+    db.refresh(result)
+
+    email_sent = False
+    email_error = None
+    try:
+        email_sent = send_interview_confirmation_email(
+            to_email=candidate.email,
+            candidate_name=candidate.name or "Candidate",
+            role_title=role_title,
+            interview_datetime=result.interview_datetime or result.interview_date,
+            interview_link=result.interview_link,
+            is_reschedule=is_reschedule,
+        )
+    except Exception as e:
+        logger.warning(f"Failed to send interview confirmation email to {candidate.email}: {e}")
+        email_error = str(e)
+
+    message = f"Interview allocated for {result.interview_date} {result.interview_time or ''}."
+    if email_sent:
+        message += f" Confirmation email sent to {candidate.email}."
+    else:
+        message += f" (Email notification could not be sent: {email_error or 'SMTP unavailable'})"
+
+    return {
+        "ok": True,
+        "message": message,
+        "email_sent": email_sent,
+        "result_id": result.id,
+        "interview_date": result.interview_date,
+        "interview_time": result.interview_time,
+        "interview_datetime": result.interview_datetime.isoformat() if result.interview_datetime else None,
+        "interview_link": result.interview_link,
+        "stage": stage_payload(result.stage),
+        "result": serialize_result(result),
+    }
+
+
+@router.post("/hr/candidates/{candidate_uid}/schedule-interview")
+def hr_schedule_candidate_interview(
+    candidate_uid: str,
+    payload: HrScheduleInterviewBody,
+    current_user: SessionUser = Depends(require_role("hr")),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    candidate = db.query(Candidate).filter(Candidate.candidate_uid == candidate_uid).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+
+    query = db.query(Result).filter(Result.candidate_id == candidate.id)
+    if payload.job_id:
+        query = query.filter(Result.job_id == payload.job_id)
+    result = query.order_by(Result.id.desc()).first()
+
+    if not result:
+        raise HTTPException(status_code=404, detail="No application found for this candidate")
+
+    return hr_schedule_interview(
+        result_id=result.id,
+        payload=payload,
+        current_user=current_user,
+        db=db,
+    )
 
 
 @router.post("/hr/candidates/compare")
